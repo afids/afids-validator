@@ -888,9 +888,6 @@
 {# JAVASCRIPT                                                                  #}
 {# ═══════════════════════════════════════════════════════════════════════════ #}
 
-{# NiiVue — load from CDN #}
-<script src="https://cdn.jsdelivr.net/npm/@niivue/niivue/dist/niivue.umd.js"></script>
-
 <script>
 (function () {
   "use strict";
@@ -1110,11 +1107,11 @@
 
   /* ── Landmark intro ──────────────────────────────────────────────────────── */
   async function startLandmark(idx) {
+    if (state.refVisible) toggleReference();
     state.idx        = idx;
     state.placed     = false;
     state.userCoords = null;
     state.history    = [];
-    state.refVisible = false;
 
     clearChat();
     hideBadge();
@@ -1129,8 +1126,7 @@
 
     // Reset crosshair to green
     if (state.nv) {
-      state.nv.opts.crosshairColor = [0, 1, 0.004, 1];
-      state.nv.drawScene();
+      state.nv.crosshairColor = [0, 1, 0.004, 1];
     }
 
     const lm = currentLm();
@@ -1159,8 +1155,8 @@
     return {
       zoom:         get2DZoom().toFixed(1),
       resolution:   hiRes ? "1mm" : "2mm",
-      contrast_min: vol?.cal_min != null ? Math.round(vol.cal_min).toString() : null,
-      contrast_max: vol?.cal_max != null ? Math.round(vol.cal_max).toString() : null,
+      contrast_min: vol?.calMin != null ? Math.round(vol.calMin).toString() : null,
+      contrast_max: vol?.calMax != null ? Math.round(vol.calMax).toString() : null,
     };
   }
 
@@ -1182,15 +1178,18 @@
     // No streaming guard here — placement always wins and aborts the intro if needed.
     // streamPost() handles cancelling any in-progress request.
     const lm     = currentLm();
+    // Previews move only the visible crosshair: show the point being scored
     const coords  = [...state.crosshairMm];
+    const viewer_state = getViewerState();
+    if (state.refVisible) toggleReference();
+    state.nv.setCrosshairPos(coords);
     state.userCoords = coords;
     state.placed  = true;
 
     // Turn crosshair red and button to "placed" state immediately
     btnPlace.classList.add("placed");
     if (state.nv) {
-      state.nv.opts.crosshairColor = [1, 0.18, 0.18, 1];
-      state.nv.drawScene();
+      state.nv.crosshairColor = [1, 0.18, 0.18, 1];
     }
 
     // Show placed coords in chat
@@ -1245,7 +1244,7 @@
       directions,
       user_coords:  coords,
       ref_coords:   ref_coords ?? null,
-      viewer_state: getViewerState(),
+      viewer_state,
       history:      state.history.slice(0, -1),
     });
 
@@ -1255,8 +1254,7 @@
     // Reset fiducial button and crosshair back to green after feedback
     btnPlace.classList.remove("placed");
     if (state.nv) {
-      state.nv.opts.crosshairColor = [0, 1, 0.004, 1];
-      state.nv.drawScene();
+      state.nv.crosshairColor = [0, 1, 0.004, 1];
     }
 
     // Celebrate + auto-advance on excellent placement
@@ -1264,6 +1262,13 @@
       await celebrate();
       doAdvance();
     }
+  }
+
+  // setCrosshairPos emits locationChange; a preview must not become the learner's answer
+  function previewCrosshair(mm) {
+    const learnerMm = state.crosshairMm;
+    state.nv.setCrosshairPos(mm);
+    state.crosshairMm = learnerMm;
   }
 
   /* ── Show / hide reference ───────────────────────────────────────────────── */
@@ -1275,28 +1280,18 @@
 
     if (!state.refVisible) {
       // Navigate crosshair to reference position
-      const frac = state.nv.mm2frac(ref);
-      if (frac) {
-        state.nv.scene.crosshairPos = frac;
-        state.nv.drawScene();
-      }
+      previewCrosshair(ref);
       elCoords.textContent =
         `ref: ${ref.map(v => v.toFixed(1)).join(", ")}`;
       btnRef.textContent   = "⬤ Hide Reference";
       btnRef.classList.add("active-ref");
       state.refVisible = true;
     } else {
-      // Navigate back to user's placed position (if available)
-      if (state.userCoords) {
-        const frac = state.nv.mm2frac(state.userCoords);
-        if (frac) {
-          state.nv.scene.crosshairPos = frac;
-          state.nv.drawScene();
-        }
-      }
+      // Navigate back to the placed point, else the learner's position
+      state.refVisible = false;
+      state.nv.setCrosshairPos(state.userCoords ?? state.crosshairMm);
       btnRef.textContent = "◇ Show Reference";
       btnRef.classList.remove("active-ref");
-      state.refVisible = false;
     }
   }
 
@@ -1384,30 +1379,31 @@
 
   /* ── NiiVue init ─────────────────────────────────────────────────────────── */
   async function initNiivue() {
-    // UMD bundle exposes window.niivue (lowercase) as the namespace
-    const NV = niivue.Niivue;
+    try {
+      const { default: NiiVue } = await import(
+        "https://cdn.jsdelivr.net/npm/@niivue/niivue@1.0.0-rc.368/dist/standalone/niivue.js"
+      );
 
-    const nv = new NV({
-      show3Dcrosshair:   true,
-      backColor:         [0.03, 0.03, 0.03, 1],
-      crosshairColor:    [0.0, 1.0, 0.004, 1],
-      crosshairWidth:    1,
-      textHeight:        0.04,
-      onLocationChange:  (data) => {
-        if (!data || !data.mm) return;
-        state.crosshairMm = data.mm.slice(0, 3);  // mm is [x,y,z,intensity] — drop 4th
+      const nv = new NiiVue({
+        backgroundColor:     [0.03, 0.03, 0.03, 1],
+        crosshairColor:      [0.0, 1.0, 0.004, 1],
+        crosshairGap:        0,
+        isOrientCubeVisible: false,
+        isRadiological:      true,
+        isSagittalNoseLeft:  true,
+      });
+      nv.addEventListener("locationChange", ({ detail }) => {
+        state.crosshairMm = detail.mm.slice(0, 3);
         if (!state.refVisible) {
           elCoords.textContent =
-            data.mm.map(v => v.toFixed(1)).join("  ·  ");
+            state.crosshairMm.map(v => v.toFixed(1)).join("  ·  ");
         }
-      },
-    });
-    state.nv = nv;
+      });
+      state.nv = nv;
 
-    // attachTo takes the canvas element ID string and must be awaited
-    await nv.attachTo("gl");
+      // attachTo takes the canvas element ID string and must be awaited
+      await nv.attachTo("gl");
 
-    try {
       await nv.loadVolumes([
         {
           url:      "/learn/nifti?res=01",
@@ -1417,10 +1413,7 @@
         },
       ]);
 
-      nv.setSliceType(nv.sliceTypeMultiplanar);
-      nv.setRadiologicalConvention(true);
-      nv.opts.sagittalNoseLeft = true;
-      nv.drawScene();
+      nv.createOnLocationChange();  // loading does not report the initial position
 
       // Load references
       try {
@@ -1448,7 +1441,7 @@
     }
   }
 
-  /* ── Zoom — directly drive nv.scene.pan2Dxyzmm[3] (the 2D zoom scalar) ── */
+  /* ── Zoom — directly drive nv.pan2Dxyzmm[3] (the 2D zoom scalar) ── */
   // pan2Dxyzmm = [panX, panY, panZ, zoom]
   // zoom > 1 = zoomed in, zoom < 1 = zoomed out, default = 1.0
   const elZoomDisplay = $("zoom-display");
@@ -1456,13 +1449,12 @@
   function set2DZoom(z) {
     if (!state.nv) return;
     const clamped = Math.max(0.3, Math.min(10.0, z));
-    state.nv.scene.pan2Dxyzmm[3] = clamped;
-    state.nv.drawScene();
+    state.nv.pan2Dxyzmm = [...state.nv.pan2Dxyzmm.slice(0, 3), clamped];
     elZoomDisplay.textContent = clamped.toFixed(1) + "×";
   }
 
   function get2DZoom() {
-    return state.nv ? (state.nv.scene.pan2Dxyzmm[3] || 1.0) : 1.0;
+    return state.nv ? (state.nv.pan2Dxyzmm[3] || 1.0) : 1.0;
   }
 
   $("btn-zoom-in").addEventListener("click",    () => set2DZoom(get2DZoom() * 1.4));
@@ -1471,10 +1463,7 @@
     set2DZoom(1.0);
     // Also reset pan offset
     if (state.nv) {
-      state.nv.scene.pan2Dxyzmm[0] = 0;
-      state.nv.scene.pan2Dxyzmm[1] = 0;
-      state.nv.scene.pan2Dxyzmm[2] = 0;
-      state.nv.drawScene();
+      state.nv.pan2Dxyzmm = [0, 0, 0, 1];
     }
   });
 
@@ -1483,14 +1472,8 @@
     const lm  = currentLm();
     const ref = state.refs[lm.abbrev];
     if (!ref || !state.nv) return;
-    try {
-      const frac = state.nv.mm2frac(ref);
-      if (frac) {
-        state.nv.scene.crosshairPos = frac;
-        state.nv.drawScene();
-        elCoords.textContent = ref.map(v => v.toFixed(1)).join("  ·  ");
-      }
-    } catch (_) { /* mm2frac not available before volume load */ }
+    previewCrosshair(ref);
+    elCoords.textContent = ref.map(v => v.toFixed(1)).join("  ·  ");
   });
 
   /* ── High-res toggle ─────────────────────────────────────────────────────── */
@@ -1502,27 +1485,32 @@
 
   btnHires.addEventListener("click", async () => {
     if (!state.nv || state.streaming) return;
-    hiRes = !hiRes;
-    btnHires.textContent  = hiRes ? "1mm" : "2mm";
-    btnHires.classList.toggle("active", hiRes);
+    const wantHiRes = !hiRes;
     elResLoading.classList.remove("hidden");
     btnHires.disabled = true;
 
-    const savedIdx   = state.idx;
-    const savedCoords = [...state.crosshairMm];
+    try {
+      await state.nv.loadVolumes([
+        {
+          url:      wantHiRes ? NIFTI_HI : NIFTI_LO,
+          name:     wantHiRes
+            ? "tpl-MNI152NLin2009cAsym_res-01_T1w.nii.gz"
+            : "tpl-MNI152NLin2009cAsym_res-02_T1w.nii.gz",
+          colormap: "gray",
+          opacity:  1.0,
+        },
+      ]);
+      hiRes = wantHiRes;
+    } catch {  // NiiVue keeps the previous volume
+      addMessage("system-note", "[Could not change resolution]");
+    }
+    btnHires.textContent  = hiRes ? "1mm" : "2mm";
+    btnHires.classList.toggle("active", hiRes);
 
-    await state.nv.loadVolumes([
-      {
-        url:      hiRes ? NIFTI_HI : NIFTI_LO,
-        name:     hiRes
-          ? "tpl-MNI152NLin2009cAsym_res-01_T1w.nii.gz"
-          : "tpl-MNI152NLin2009cAsym_res-02_T1w.nii.gz",
-        colormap: "gray",
-        opacity:  1.0,
-      },
-    ]);
+    // The two grids differ in extent, so restore the position in mm
+    if (state.refVisible) previewCrosshair(state.refs[currentLm().abbrev]);
+    else state.nv.setCrosshairPos(state.crosshairMm);
 
-    state.nv.setSliceType(state.nv.sliceTypeMultiplanar);
     elResLoading.classList.add("hidden");
     btnHires.disabled = false;
   });
@@ -1536,10 +1524,9 @@
   btnConvention.addEventListener("click", () => {
     if (!state.nv) return;
     radiological = !radiological;
-    state.nv.setRadiologicalConvention(radiological);
+    state.nv.isRadiological = radiological;
     btnConvention.textContent = radiological ? "RAD" : "NEU";  // radiological starts true
     btnConvention.classList.toggle("active", radiological);
-    state.nv.drawScene();
   });
 
   /* ── Sagittal flip ────────────────────────────────────────────────────────── */
@@ -1549,9 +1536,8 @@
   btnSagFlip.addEventListener("click", () => {
     if (!state.nv) return;
     sagFlipped = !sagFlipped;
-    state.nv.opts.sagittalNoseLeft = sagFlipped;
+    state.nv.isSagittalNoseLeft = sagFlipped;
     btnSagFlip.classList.toggle("active", sagFlipped);
-    state.nv.drawScene();
   });
 
   /* ── Help overlay ────────────────────────────────────────────────────────── */

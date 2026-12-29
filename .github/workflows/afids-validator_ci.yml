@@ -8,7 +8,7 @@ jobs:
   test:
     name: Setup environment & test
     if: github.event.pull_request.draft == false
-    runs-on: ubuntu-latest
+    runs-on: ubuntu-24.04 # newer images lack Python 3.9
     strategy:
       matrix:
         python-version: ["3.9", "3.10", "3.11"]
@@ -49,7 +49,7 @@ jobs:
     name: Lint code
     needs: [test]
     if: github.event.pull_request.merged == false
-    runs-on: ubuntu-latest
+    runs-on: ubuntu-24.04 # newer images lack Python 3.9
     strategy:
       matrix:
         python-version: ["3.9", "3.10", "3.11"]

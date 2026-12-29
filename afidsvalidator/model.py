@@ -174,7 +174,7 @@ class FiducialSet:
                 valid = valid and math.isfinite(getattr(self, name[-1]).x)
                 valid = valid and math.isfinite(getattr(self, name[-1]).y)
                 valid = valid and math.isfinite(getattr(self, name[-1]).z)
-            except ValueError:
+            except (TypeError, ValueError):
                 valid = False
             except AttributeError:
                 valid = False
